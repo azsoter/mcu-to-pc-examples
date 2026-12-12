@@ -4,7 +4,7 @@
 *  Created on: Oct 10, 2020
 *      Author: Andras Zsoter
 *
-*      Copyright (c) Andras Zsoter 2020-2025.
+*      Copyright (c) Andras Zsoter 2020-2026.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a copy
 * of this software and associated documentation files (the "Software"), to deal
@@ -537,6 +537,15 @@ void ethernet_periodic(void)
 		saved_linkup = 1;
 		if (0 == Ethernet_ConfigLink())
 		{
+			if (ETH_SPEED_10M == heth.Init.Speed)
+			{
+				PUTS("Ethernet speed is 10M\r\n");
+			}
+			else if (ETH_SPEED_100M == heth.Init.Speed)
+			{
+				PUTS("Ethernet speed is 100M\r\n");
+			}
+
 #if defined(NETWORK_IPV6_SUPPORTED)
 			while((!Ethernet0.net_is_ipv6_ready) && (!Ethernet0.net_ipv6_link_local_address_is_duplicate))
 			{

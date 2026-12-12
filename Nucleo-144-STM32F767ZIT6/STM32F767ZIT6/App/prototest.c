@@ -51,6 +51,7 @@ void sendTestPacket(PacketizedProtoHandler_t *pph, int use_crc)
 	OS_SYS_Time delta;
 	PacketHeader_t header;
 	uint32_t length = sizeof(big_test_buffer) - 32;
+	uint32_t speed;
 #if defined(CONFIG_USE_DATAGRAM_BASED_TRANSPORT)
 	DatagramHandler_t *dgh;
 	uint64_t dt;
@@ -88,7 +89,11 @@ void sendTestPacket(PacketizedProtoHandler_t *pph, int use_crc)
 	}
 #endif // CONFIG_USE_DATAGRAM_BASED_TRANSPORT
 
-	debug_printf(pph, "DeltaT = %d ticks (%dms), size = %u, res = %d.\r\n\r\n", delta, OS_SYS_TICKS_TO_MS(delta), sizeof(big_test_buffer), res);
+	// Transfer speed is calculated in bits per seconds, so multiply sizeof value by 8 (convert bytes to bits) and
+	// by 1000 (to calculate how many bits would be transmitted during a whole second since we count time in milliseconds).
+	speed = (sizeof(big_test_buffer)*8*1000)/OS_SYS_TICKS_TO_MS(delta);
+	debug_printf(pph, "DeltaT = %d ticks (%dms), size = %u, res = %d.\r\n", delta, OS_SYS_TICKS_TO_MS(delta), sizeof(big_test_buffer), res);
+	debug_printf(pph, "Transfer speed[Dev->PC] = %u,%03u,%03u bits/sec\r\n\r\n", speed/1000000, (speed % 1000000) / 1000, (speed % 1000));
 }
 
 #if defined(CONFIG_USE_DATAGRAM_BASED_TRANSPORT)
