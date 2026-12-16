@@ -116,7 +116,7 @@ int EthTransmitDataPacket_unlocked(uint8_t *data, uint16_t length, OS_SYS_Time t
 
 	if (0 == (DmaTxDesc->Status & ETH_DMATXDESC_OWN))
     {
-    	memcpy(output_buffer, data, length);
+    	MEMCPY(output_buffer, data, length);
 #if defined(TX_CALLBACK)
     	DmaTxDesc->Status |= ETH_DMATXDESC_IC;
 #endif
@@ -286,7 +286,7 @@ int Ethernet_ReceivePacket(uint8_t *data)
 	}
 #endif
 #if defined(CONFIG_ETHERNET_DO_COPY_RECEIVE_BUFFER)
-	memcpy(data, buffer, length);
+	MEMCPY(data, buffer, length);
 #else
 		ethernet_process_incoming(&Ethernet0, buffer, length, EthUserXmitBuffer, sizeof(EthUserXmitBuffer));
 #endif
