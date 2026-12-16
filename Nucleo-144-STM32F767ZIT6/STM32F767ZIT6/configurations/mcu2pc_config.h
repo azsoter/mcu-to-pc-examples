@@ -4,7 +4,7 @@
 *  Created on: Oct 17, 2020
 *      Author: Andras Zsoter
 *
-*      Copyright (c) Andras Zsoter 2020-2025.
+*      Copyright (c) Andras Zsoter 2020-2026.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a copy
 * of this software and associated documentation files (the "Software"), to deal
@@ -58,6 +58,11 @@ extern "C" {
 
 #define DATAGRAM_MIN_RTO 1		// 1 ms
 #define DATAGRAM_MAX_RTO 30000	// 30000ms (30 sec)
+
+// Calculate the CRC in a background worker thread so that it can run parallel with other operations.
+// This seems to speed things up for very large bulk data packets.
+#define PACKETIZED_DATAGRAM_CRC_IN_BACKGROUND
+
 #endif
 
 //#define MANAGED_BUFFER_SIZE 1460
@@ -81,7 +86,7 @@ extern "C" {
 
 #endif
 
-# if 0
+# if 1
 #define MEMCPY(D, S, L) memcpy((D), (S), (L))
 #else
 extern void faster_memcpy(unsigned char *d, const unsigned char *s, unsigned long len);

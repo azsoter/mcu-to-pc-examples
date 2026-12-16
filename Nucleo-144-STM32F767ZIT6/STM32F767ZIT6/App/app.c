@@ -47,6 +47,7 @@
 #if defined(NETWORK_TCP_SUPPORTED)
 #include <tcp.h>
 #endif
+#include <background_worker.h>
 #include <formatted_printing.h>
 #include <serial.h>
 #include <stm32/stm32_serial.h>
@@ -269,7 +270,7 @@ void main_loop(void *p)
 #if 0
 // For some reason the compiler for Nucleo links in a version of memcpy() that was optimized for size,
 // and even this gives better performance optimized with -O3.
-void *memcpy(void *dst, const  void *src, size_t len)
+void *(memcpy)(void *dst, const  void *src, size_t len)
 {
 	uint8_t *to = (uint8_t *)dst;
 	uint8_t *from = (uint8_t *)src;
@@ -279,24 +280,74 @@ void *memcpy(void *dst, const  void *src, size_t len)
 	}
 	return dst;
 }
-#else
-void faster_memcpy(unsigned char *d, const unsigned char *s, unsigned long len)
+#elif 0
+// Yet another manually tweaked version of memcpy() that appears to be faster than the library version on Nucleo.
+void *(memcpy)(void *dest, const void *src, size_t len)
 {
+	uint8_t *d = (uint8_t *)dest;
+	const uint8_t *s = (const uint8_t *)src;
+	uint32_t *d4;
+	const uint32_t *s4;
 	//PRINTF("%s(%p, %p, %d)\r\n", __FUNCTION__, d, s, len);
 
 	if ((0 == (1 & (uintptr_t)d)) && (0 == (1 & (uintptr_t)s))) // It seems even addresses are OK even for 4byte operations.
 	{
+		d4 = (uint32_t *)d;
+		s4 = (const uint32_t *)s;
+
 		while(len >= 4)
 		{
-			*(uint32_t *)d = *(uint32_t *)s;
-			d += 4;
-			s += 4;
+			*d4++ = *s4++;
 			len -= 4;
 		}
-	}
-	memcpy(d, s, len);
-}
 
+		d = (uint8_t *)d4;
+		s = (const uint8_t *)s4;
+	}
+
+	while(len--)
+	{
+		*d++ = *s++;
+	}
+
+	return dest;
+}
+#else
+// Yet another manually tweaked version of memcpy() that appears to be faster than the library version on Nucleo.
+void *(memcpy)(void *dest, const void *src, size_t len)
+{
+	uint8_t *d = (uint8_t *)dest;
+	const uint8_t *s = (const uint8_t *)src;
+	uint32_t *d4;
+	const uint32_t *s4;
+	const uint32_t *s4_end;
+	size_t l4;
+
+	l4 = len / 4;
+
+	if ((0 != l4) && (0 == (1 & (uintptr_t)d)) && (0 == (1 & (uintptr_t)s))) // It seems even addresses are OK even for 4byte operations.
+	{
+		d4 = (uint32_t *)d;
+		s4 = (const uint32_t *)s;
+		s4_end = s4 + l4;
+
+		while(s4 < s4_end)
+		{
+			*d4++ = *s4++;
+		}
+
+		d = (uint8_t *)d4;
+		s = (const uint8_t *)s4;
+		len = len % 4;
+	}
+
+	while(len--)
+	{
+		*d++ = *s++;
+	}
+
+	return dest;
+}
 #endif
 
 #if 0
@@ -375,6 +426,8 @@ void taskLevelInit(void *p)
 #if defined(IP_PARSER_TEST)
 ip_parser_test();
 #endif
+
+RTOS_CreateTask(&(task[RTOS_Priority_BackgroundWorker - 1]),                 "Worker",        RTOS_Priority_BackgroundWorker,   stack[RTOS_Priority_BackgroundWorker - 1],        STACK_SIZE, &background_worker_loop, 0);
 
 #if defined(NETWORK_PPP_SUPPORTED)
 	if (0 == ppp_init(&PPP_State, &serial6, &PPP0Interface))

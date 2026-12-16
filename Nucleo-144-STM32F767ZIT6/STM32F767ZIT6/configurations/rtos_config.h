@@ -4,7 +4,7 @@
 *  Created on: Aug 27, 2020
 *      Author: Andras Zsoter
 *
-*      Copyright (c) Andras Zsoter 2020-2025.
+*      Copyright (c) Andras Zsoter 2020-2026.
 *
 * Permission is hereby granted, free of charge, to any person obtaining a copy
 * of this software and associated documentation files (the "Software"), to deal
@@ -46,25 +46,27 @@ extern "C" {
 #define RTOS_INCLUDE_NAKED_EVENTS
 #define RTOS_INCLUDE_DELAY
 
-#define RTOS_Priority_Cli		              1
-#define RTOS_Priority_Serial_Receiver		  2
-#define RTOS_Priority_Task_Test		          3
-#define RTOS_Priority_Httpd					  4
-#define RTOS_Priority_Comproto_TCP_Receiver   5
-#define RTOS_Priority_Packetized_Eth_Receiver 6
-#define RTOS_Priority_TaskMain	              7
+#define RTOS_Priority_BackgroundWorker        1
+#define RTOS_Priority_Cli		              2
+#define RTOS_Priority_Serial_Receiver		  3
+#define RTOS_Priority_Task_Test		          4
+#define RTOS_Priority_Httpd					  5
+#define RTOS_Priority_Comproto_TCP_Receiver   6
+#define RTOS_Priority_Packetized_Eth_Receiver 7
+#define RTOS_Priority_TaskMain	              8
 
 
 #if defined(CONFIG_ETHERNET_TRANSMITTER_THREAD)
 
-#define RTOS_Priority_Ethernet_Receiver       8
-#define RTOS_Priority_Ethernet_Transmitter	  9
+#define RTOS_Priority_Ethernet_Receiver       9
+#define RTOS_Priority_Ethernet_Transmitter	 10
 
 // RTOS_Priority_Highest must be defined and it must be equal to the highest priority ever used by the application.
 #define RTOS_Priority_Highest    RTOS_Priority_Ethernet_Transmitter
 
 #else
-#define RTOS_Priority_Ethernet_Receiver       8
+
+#define RTOS_Priority_Ethernet_Receiver       9
 // RTOS_Priority_Highest must be defined and it must be equal to the highest priority ever used by the application.
 #define RTOS_Priority_Highest    RTOS_Priority_Ethernet_Receiver
 
