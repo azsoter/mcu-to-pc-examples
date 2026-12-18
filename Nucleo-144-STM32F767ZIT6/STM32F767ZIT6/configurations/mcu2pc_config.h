@@ -70,6 +70,8 @@ extern "C" {
 #define MANAGED_BUFFERS_COUNT 16
 #define MANAGED_BUFFER_ALIGNMENT 32
 
+#undef USER_TRANSMIT_BUFFERS
+
 #if defined ( __GNUC__ )
 #define PACKED_STRUCTURE(X) X __attribute__((packed))
 #define DATA_ALIGN4(X) X __attribute__ ((aligned (4)))

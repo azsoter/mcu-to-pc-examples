@@ -217,7 +217,7 @@
 //#define ETH_RXBUFNB                      16
 //#define ETH_TXBUFNB                      4
 
-#define ETH_RXBUFNB                      34
+#define ETH_RXBUFNB                      32
 #define ETH_TXBUFNB                       6
 
 /* Section 2: PHY configuration section */

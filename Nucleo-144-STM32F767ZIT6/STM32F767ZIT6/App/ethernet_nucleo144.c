@@ -25,6 +25,8 @@
 * THE SOFTWARE.
 *
 */
+#include <mcu2pc_config.h>
+#if !defined(USER_TRANSMIT_BUFFERS)
 
 #include <string.h>
 #include <eth.h>
@@ -710,3 +712,4 @@ network_interface_t *ethernet_init(void)
 	return &Ethernet0;
 }
 #endif // defined(NETWORK_ETHERNET_SUPPORTED)
+#endif // !defined(USER_TRANSMIT_BUFFERS)
