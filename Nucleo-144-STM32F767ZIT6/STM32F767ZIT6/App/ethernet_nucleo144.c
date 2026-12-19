@@ -1,5 +1,5 @@
 /*
-* ethernet.c
+* ethernet_nucleo144.c
 *
 *  Created on: Oct 10, 2020
 *      Author: Andras Zsoter
@@ -26,7 +26,7 @@
 *
 */
 #include <mcu2pc_config.h>
-#if !defined(USER_TRANSMIT_BUFFERS)
+#if !defined(NETWORK_PROTOCOLS_USE_HW_TX_BUFFERS)
 
 #include <string.h>
 #include <eth.h>
@@ -712,4 +712,4 @@ network_interface_t *ethernet_init(void)
 	return &Ethernet0;
 }
 #endif // defined(NETWORK_ETHERNET_SUPPORTED)
-#endif // !defined(USER_TRANSMIT_BUFFERS)
+#endif // !defined(NETWORK_PROTOCOLS_USE_HW_TX_BUFFERS)

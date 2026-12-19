@@ -1,7 +1,7 @@
 /*
 * ethernet_nucleo144_txbuf.c
 *
-*  Created on: Oct 10, 2020
+*  Created on: Oct 10, 2020, forked on 16 November 2026
 *      Author: Andras Zsoter
 *
 *      Copyright (c) Andras Zsoter 2020-2026.
@@ -27,7 +27,7 @@
 */
 
 #include <mcu2pc_config.h>
-#if defined(USER_TRANSMIT_BUFFERS)
+#if defined(NETWORK_PROTOCOLS_USE_HW_TX_BUFFERS)
 #include <string.h>
 #include <eth.h>
 #include <network.h>
@@ -56,11 +56,13 @@ dhcp_info_t DHCP_Info_Ethernet0;
 
 #define ERROR_CALLBACK /* Not sure??? */
 
+#define ETH_TXBUFF_COUNT ((ETH_TXBUFNB) + 2) /* Have some more than the number are listed in the HW descriptors so the SW has copies to work on. */
+
 ETH_DMADescTypeDef  EthernetDMARxDscrTab[ETH_RXBUFNB] __attribute__ ((aligned (4))) __attribute__((section(".ethernet_descriptor")));
 ETH_DMADescTypeDef  EthernetDMATxDscrTab[ETH_TXBUFNB] __attribute__ ((aligned (4))) __attribute__((section(".ethernet_descriptor")));
 
 uint8_t EthernetRxBuff[ETH_RXBUFNB][ETH_RX_BUF_SIZE]  __attribute__ ((aligned (4))) __attribute__((section(".ethernet_buffer")));
-uint8_t EthernetTxBuff[(ETH_TXBUFNB) + 2][ETH_TX_BUF_SIZE]  __attribute__ ((aligned (4))) __attribute__((section(".ethernet_buffer")));
+uint8_t EthernetTxBuff[ETH_TXBUFF_COUNT][ETH_TX_BUF_SIZE]  __attribute__ ((aligned (4))) __attribute__((section(".ethernet_buffer")));
 
 #if defined(TX_CALLBACK)
 OS_SYS_Semaphore ethernetTxDone;
@@ -77,11 +79,12 @@ uint32_t ethernet_rx_buffer_count(const network_interface_t *net)
 	return ETH_RXBUFNB;
 }
 
-#define ETH_TXBUFF_COUNT ((ETH_TXBUFNB) + 2)
+// Queue for storing spare hardware transmit buffers, fashioned after the managed buffer code.
 OS_SYS_Queue EthernetTXBuffersQueue;
 DATA_ALIGN4(buffer_header_t ethernet_tx_buffer_headers[ETH_TXBUFF_COUNT]);
 DATA_ALIGN4(void *empty_ethernet_tx_buffers[ETH_TXBUFF_COUNT]);
 
+// Initialized the queue where the transmit buffers wrapped in managed bufer headers are stored.
 int ethernet_tx_buffer_queue_init(void)
 {
 	int i;
@@ -100,6 +103,7 @@ int ethernet_tx_buffer_queue_init(void)
 	return 0;
 }
 
+// Retrieve a transmit buffer from the queue and mark it properly as one used by the Ethernet.
 buffer_header_t *ethernet_get_tx_buffer(OS_SYS_Time timeout)
 {
 	buffer_header_t *mb = DequeueBuffer(&EthernetTXBuffersQueue, timeout);
@@ -111,35 +115,42 @@ buffer_header_t *ethernet_get_tx_buffer(OS_SYS_Time timeout)
 	return mb;
 }
 
+// Release a physical trasmit buffer, double check that it is ours.
 int ethernet_release_tx_buffer(buffer_header_t *mb, OS_SYS_Time timeout)
 {
 	OS_SYS_ASSERT(0 != mb);
 
 	if ((MANAGED_BUFFER_TAG_NETWORK_TX == mb->tag) && ('E' == mb->user_tag))
 	{
-		ResetBuffer(mb);
-		return EnqueueBuffer(&EthernetTXBuffersQueue, mb, timeout);
+		if ((mb->buffer >= EthernetTxBuff[0]) && (mb->buffer <= EthernetTxBuff[(ETH_TXBUFF_COUNT) - 1]))
+		{
+			ResetBuffer(mb);
+			return EnqueueBuffer(&EthernetTXBuffersQueue, mb, timeout);
+		}
 	}
 	return -1; // Cannot release anything other than an Ethernet TX buffer here.
 }
 
-int ethernet_release_tx_buffer_by_address(uint32_t ethernet_transmit_buffer_address)
+// Release a HW transmit buffer identified by its base address.
+// Place it into the software queue.
+int ethernet_release_tx_buffer_by_address(uint32_t ethernet_transmit_buffer_address, OS_SYS_Time timeout)
 {
 	int res;
 	unsigned int ix = ((uint8_t *)ethernet_transmit_buffer_address - EthernetTxBuff[0]) / (ETH_TX_BUF_SIZE);
 	//PRINTF("ix = %u\r\n", ix);
 	if (ix < ETH_TXBUFF_COUNT)
 	{
-		res = ethernet_release_tx_buffer(&ethernet_tx_buffer_headers[ix], OS_SYS_TIMEOUT_FOREVER);
-		// PRINTF("%s(0x%x): res = %d\r\n", __FUNCTION__,ethernet_transmit_buffer_address, res);
+		res = ethernet_release_tx_buffer(&ethernet_tx_buffer_headers[ix], timeout);
+		if (0 != res)
+		{
+			PRINTF("%s(0x%x): res = %d\r\n", __FUNCTION__,ethernet_transmit_buffer_address, res);
+		}
 		return res;
 	}
 	return -1;
 }
 
-#define USE_TX_BUFFER_QUEUE
-
-#if defined(USE_TX_BUFFER_QUEUE)
+// Transmit a hardware TX buffer by handing the data area to the the Ethernet MAC hardware.
 int EthTransmitTXBuffer_unlocked(buffer_header_t *mb, OS_SYS_Time timeout)
 {
 	int res = 0;
@@ -181,7 +192,7 @@ int EthTransmitTXBuffer_unlocked(buffer_header_t *mb, OS_SYS_Time timeout)
     {
 		if (0 != DmaTxDesc->Buffer1Addr)
 		{
-			ethernet_release_tx_buffer_by_address(DmaTxDesc->Buffer1Addr);
+			ethernet_release_tx_buffer_by_address(DmaTxDesc->Buffer1Addr, OS_SYS_TIMEOUT_FOREVER);
 		}
     	DmaTxDesc->Buffer1Addr = (uint32_t)(mb->data);
 #if defined(TX_CALLBACK)
@@ -246,7 +257,7 @@ int EthTransmitTXBuffer_unlocked(buffer_header_t *mb, OS_SYS_Time timeout)
 	return res;
 }
 
-
+// Release addresses listed in hardware TX buffer descriptors that are not used (no longer owned by the hardware).
 void EthReleaseUnusedBuffers(const network_interface_t *net)
 {
 	int i;
@@ -255,7 +266,7 @@ void EthReleaseUnusedBuffers(const network_interface_t *net)
 	{
 			if ((0 == (EthernetDMATxDscrTab[i].Status & ETH_DMATXDESC_OWN)) && (0 != EthernetDMATxDscrTab[i].Buffer1Addr))
 			{
-				if (0 == ethernet_release_tx_buffer_by_address(EthernetDMATxDscrTab[i].Buffer1Addr))
+				if (0 == ethernet_release_tx_buffer_by_address(EthernetDMATxDscrTab[i].Buffer1Addr, OS_SYS_TIMEOUT_NO_WAIT))
 				{
 					EthernetDMATxDscrTab[i].Buffer1Addr = 0;
 				}
@@ -264,6 +275,20 @@ void EthReleaseUnusedBuffers(const network_interface_t *net)
 	OS_SYS_POSTSEMAPHORE(ethernetTransmitterLock); // Unlock the transmitter.
 }
 
+// Retrieve a HW TX buffer from the queue and return it in the form of a managed buffer header.
+buffer_header_t *EthernetGetTransmitBuffer_Nucleo144(const network_interface_t *net, OS_SYS_Time timeout)
+{
+	buffer_header_t *mb;
+	EthReleaseUnusedBuffers(net);
+	mb = ethernet_get_tx_buffer(timeout);
+	if (0 == mb)
+	{
+		PUTS("\r\nERROR: Failed to get ethernet TX buffer.\r\n");
+	}
+	return mb;
+}
+
+// Transmit one HW TX buffer, properly with the transmitter locked.
 int EthTransmitTXBuffer_Nucleo144(const network_interface_t *net, buffer_header_t *mb, OS_SYS_Time timeout)
 {
 	int res;
@@ -277,6 +302,7 @@ int EthTransmitTXBuffer_Nucleo144(const network_interface_t *net, buffer_header_
 	return res;
 }
 
+// Copy a data packet identified by address and length to a HW TX buffer and then transmit it.
 int EthTransmitDataPacket_Nucleo144(const network_interface_t *net, uint8_t *data, uint16_t length, OS_SYS_Time timeout)
 {
 	int res;
@@ -293,181 +319,20 @@ int EthTransmitDataPacket_Nucleo144(const network_interface_t *net, uint8_t *dat
 		return ETHERNET_RESULT_FAILED;
 	}
 
-	EthReleaseUnusedBuffers(net);
-
-	mb = ethernet_get_tx_buffer(timeout);
+	mb = EthernetGetTransmitBuffer_Nucleo144(net, timeout);
 
 	if (0 == mb)
 	{
-		PUTS("\r\nERROR: Failed to get ethernet TX buffer.\r\n");
 		return ETHERNET_RESULT_FAILED;
 	}
 
 	MEMCPY(mb->data, data, length);
 	mb->data_length =  length;
-/*
-	OS_SYS_GETSEMAPHORE(ethernetTransmitterLock, OS_SYS_TIMEOUT_FOREVER); // Lock the transmitter.
-		res = EthTransmitTXBuffer_unlocked(mb, timeout);
-		if (0 <= res)
-		{
-			NetStats.ethernet_tx++;
-		}
-	OS_SYS_POSTSEMAPHORE(ethernetTransmitterLock); // Unlock the transmitter.
-	*/
+
 	res = EthTransmitTXBuffer_Nucleo144(net, mb, timeout);
-	return res;
-}
-#else
-int EthTransmitDataPacket_unlocked(uint8_t *data, uint16_t length, OS_SYS_Time timeout)
-{
-	int res = 0;
-	int hal_res;
-	int i;
-	uint32_t tmp;
-	uint8_t *output_buffer;
-	int ix;
-	volatile ETH_DMADescTypeDef *DmaTxDesc = heth.TxDesc;
-	// uint8_t *output_buffer = (uint8_t *)(DmaTxDesc->Buffer1Addr);
-	ix = DmaTxDesc - &(EthernetDMATxDscrTab[0]);
-//	if (EthernetTxBuff[ix] != output_buffer)
-//	{
-//		PUTS("TX Buffer address mismatch.");
-//	}
-	output_buffer = EthernetTxBuff[ix];
-
-#if 0
-	tmp = (EthernetDMATxDscrTab[0].Status | EthernetDMATxDscrTab[1].Status | EthernetDMATxDscrTab[2].Status | EthernetDMATxDscrTab[3].Status);
-	if (0 != (tmp & ETH_DMATXDESC_OWN))
-	{
-		PRINTF("%s() %08x, %08x %08x, %08x\r\n", __FUNCTION__,
-				EthernetDMATxDscrTab[0].Status, EthernetDMATxDscrTab[1].Status, EthernetDMATxDscrTab[2].Status, EthernetDMATxDscrTab[3].Status);
-	}
-#endif
-	//PRINTF("Ethernet Transmitter[b]: DMASR=0x%08X\r\n", heth.Instance->DMASR);
-
-	if (0 == length)
-	{
-		return ETHERNET_RESULT_OK;
-	}
-
-	if (length > (ETH_TX_BUF_SIZE))
-	{
-		return ETHERNET_RESULT_FAILED;
-	}
-
-#if defined(TX_CALLBACK)
-	OS_SYS_RESETSEMAPHORE(ethernetTxDone);
-	if (0 != (DmaTxDesc->Status & ETH_DMATXDESC_OWN))
-	{
-    	// OS_SYS_GETSEMAPHORE(ethernetTxDone, 8);
-    	OS_SYS_GETSEMAPHORE(ethernetTxDone, timeout);
-	}
-#endif
-
-	if (0 == (DmaTxDesc->Status & ETH_DMATXDESC_OWN))
-    {
-
-    	MEMCPY(output_buffer, data, length);
-    	DmaTxDesc->Buffer1Addr = (uint32_t)output_buffer;
-#if defined(TX_CALLBACK)
-    	DmaTxDesc->Status |= ETH_DMATXDESC_IC;
-#endif
-    	hal_res = HAL_ETH_TransmitFrame(&heth, length);
-    	//
-    	// Check if there is a buffer that is owned by the DMA.
-    	// If so check if we are even trying to transmit, and if not, make sure that we do.
-    	// I have no idea why the check fails in HAL_ETH_TransmitFrame(), but apparently it sometimes does.
-    	//
-
-#if 0
-		tmp = (EthernetDMATxDscrTab[0].Status | EthernetDMATxDscrTab[1].Status | EthernetDMATxDscrTab[2].Status | EthernetDMATxDscrTab[3].Status);
-#else
-    	tmp = 0;
-    	for (i = 0; i < (ETH_TXBUFNB); i++)
-    	{
-    		tmp |= EthernetDMATxDscrTab[i].Status;
-    	}
-#endif
-		if (0 != (tmp & ETH_DMATXDESC_OWN))
-		{
-			// The section below is already in HAL_ETH_TransmitFrame().
-			// For some reason it does not always work the first time there, so we repeat it here.
-			//
-			if (0 != ((heth.Instance)->DMASR & ETH_DMASR_TBUS))
-			{
-			    (heth.Instance)->DMASR = ETH_DMASR_TBUS; // Clear TBUS ETHERNET DMA flag.
-			    (heth.Instance)->DMATPDR = 0; 			 // Resume DMA transmission.
-			}
-
-		}
-
-    	//PRINTF("Ethernet Transmitter[a]: DMASR=0x%08X\r\n", heth.Instance->DMASR);
-
-    	if (HAL_OK != hal_res)
-    	{
-    		PRINTF("ERROR: Transmitting buffer %d.\r\n", hal_res);
-    		res = ETHERNET_RESULT_FAILED;
-    	}
-    }
-    else
-    {
-    	PRINTF("ERROR: Transmit buffer was not free. DMASR = 0x%08x\r\n", (heth.Instance)->DMASR);
-    	res = ETHERNET_RESULT_NO_BUFFER;
-    }
-
-    // This test was in all the examples shipped with MxCube.
-    //
-    // When Transmit Underflow flag is set, clear it and issue a Transmit Poll Demand to resume transmission.
-	//
-    if (0 != (heth.Instance->DMASR & ETH_DMASR_TUS))
-    {
-    	PUTS("TRANSMIT UNDERFLOW\r\n");
-    	heth.Instance->DMASR = ETH_DMASR_TUS;     //Clear TUS ETHERNET DMA flag.
-    	heth.Instance->DMATPDR = 0;				  // Resume DMA transmission.
-    }
 
 	return res;
 }
-
-int EthTransmitDataPacket_Nucleo144(const network_interface_t *net, uint8_t *data, uint16_t length, OS_SYS_Time timeout)
-{
-	int res;
-	// uint32_t reg;
-
-	OS_SYS_GETSEMAPHORE(ethernetTransmitterLock, OS_SYS_TIMEOUT_FOREVER); // Lock the transmitter.
-
-#if 0
-	PRINTF("Ethernet descriptor status (before) %08x %08x %08x %08x\r\n",
-				EthernetDMATxDscrTab[0].Status,
-				EthernetDMATxDscrTab[1].Status,
-				EthernetDMATxDscrTab[2].Status,
-				EthernetDMATxDscrTab[3].Status
-				);
-#endif
-		res = EthTransmitDataPacket_unlocked(data, length, timeout);
-		if (0 <= res)
-		{
-			NetStats.ethernet_tx++;
-		}
-#if 0
-		PRINTF("Ethernet descriptor status  (after) %08x %08x %08x %08x\r\n",
-				EthernetDMATxDscrTab[0].Status,
-				EthernetDMATxDscrTab[1].Status,
-				EthernetDMATxDscrTab[2].Status,
-				EthernetDMATxDscrTab[3].Status
-				);
-#endif
-		//reg = heth.Instance->DMASR;
-		//if  (0 == (reg & ETH_DMASR_ETS))
-		//{
-		//	PRINTF("Ethernet: ETH_DMASR ETS is not set, ETH_DMASR=0x%08X\r\n", reg);
-		//}
-
-	OS_SYS_POSTSEMAPHORE(ethernetTransmitterLock); // Unlock the transmitter.
-	// PUTS("Transmitter unlocked....\r\n");
-	return res;
-}
-#endif
 // ----------------------------------------------------------------------------------------------------------------------------------------
 int ethernet_transmit_datapacket(const network_interface_t *net, uint8_t *data, uint16_t length, uint32_t timeout_ms)
 {
@@ -479,6 +344,7 @@ int ethernet_transmit_datapacket(const network_interface_t *net, uint8_t *data, 
 		PRINTF("%s(%s, %p, %u, %u)\r\n", __FUNCTION__, net->net_name, data, length, timeout_ms);
 		print_all_low_level_headers(net, data);
 	}
+#endif
 
 	res = EthTransmitDataPacket_Nucleo144(net, data, length, OS_SYS_MS_TO_TICKS(timeout_ms));
 
@@ -495,14 +361,34 @@ int ethernet_transmit_datapacket(const network_interface_t *net, uint8_t *data, 
 
 	return res;
 }
-#endif
+
 int ethernet_transmit_buffer(const network_interface_t *net, buffer_header_t *mb, uint32_t timeout_ms)
 {
 	int res;
+
 	OS_SYS_ASSERT(0 != mb);
-	res = ethernet_transmit_datapacket(net, mb->data, mb->data_length, timeout_ms);
-	ReleasePooledBuffer(mb, OS_SYS_TIMEOUT_FOREVER);
+
+	if ((MANAGED_BUFFER_TAG_NETWORK_TX == mb->tag) && ('E' == mb->user_tag))
+	{
+		res = EthTransmitTXBuffer_Nucleo144(net, mb, OS_SYS_MS_TO_TICKS(timeout_ms));
+
+	}
+	else
+	{
+		res = ethernet_transmit_datapacket(net, mb->data, mb->data_length, timeout_ms);
+		ReleasePooledBuffer(mb, OS_SYS_TIMEOUT_FOREVER);
+	}
 	return res;
+}
+
+buffer_header_t *ethernet_get_transmit_buffer(network_interface_t *net, OS_SYS_Time timeout_ticks)
+{
+	return EthernetGetTransmitBuffer_Nucleo144(net, timeout_ticks);
+}
+
+int ethernet_release_transmit_buffer(network_interface_t *net, buffer_header_t *mb, OS_SYS_Time timeout_ticks)
+{
+	return ethernet_release_tx_buffer(mb, timeout_ticks);
 }
 // ----------------------------------------------------------------------------------------------------------------------------------------
 // #define CONFIG_ETHERNET_DO_COPY_RECEIVE_BUFFER 1
@@ -583,14 +469,6 @@ void HAL_ETH_RxCpltCallback(ETH_HandleTypeDef *heth)
 #if defined(TX_CALLBACK)
 void HAL_ETH_TxCpltCallback(ETH_HandleTypeDef *heth)
 {
-	// Board_Putc((0 == (heth->TxDesc->Status & ETH_DMATXDESC_OWN)) ? 'S' : 'D');
-//	if (0 == (heth->TxDesc->Status & ETH_DMATXDESC_OWN))
-//	{
-#if defined(USE_TX_BUFFER_QUEUE)
-//		ethernet_release_tx_buffer_by_address(heth->TxDesc->Buffer1Addr);
-#endif
-//		heth->TxDesc->Buffer1Addr = 0;
-//	}
 	OS_SYS_POSTSEMAPHORE(ethernetTxDone);
 }
 #endif
@@ -976,4 +854,4 @@ network_interface_t *ethernet_init(void)
 	return &Ethernet0;
 }
 #endif // defined(NETWORK_ETHERNET_SUPPORTED)
-#endif // defined(USER_TRANSMIT_BUFFERS)
+#endif // defined(NETWORK_PROTOCOLS_USE_HW_TX_BUFFERS)

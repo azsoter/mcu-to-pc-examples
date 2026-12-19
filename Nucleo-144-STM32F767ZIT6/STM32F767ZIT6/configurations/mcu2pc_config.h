@@ -70,7 +70,8 @@ extern "C" {
 #define MANAGED_BUFFERS_COUNT 16
 #define MANAGED_BUFFER_ALIGNMENT 32
 
-#undef USER_TRANSMIT_BUFFERS
+// Allow higher level protocols to create packets directly in the HW (Ethernet) transmit buffers to avoid copying.
+#undef NETWORK_PROTOCOLS_USE_HW_TX_BUFFERS
 
 #if defined ( __GNUC__ )
 #define PACKED_STRUCTURE(X) X __attribute__((packed))
