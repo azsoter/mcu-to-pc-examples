@@ -391,6 +391,41 @@ int ethernet_release_transmit_buffer(network_interface_t *net, buffer_header_t *
 	return ethernet_release_tx_buffer(mb, timeout_ticks);
 }
 // ----------------------------------------------------------------------------------------------------------------------------------------
+void Ethernet_process_incoming_Nucleo144(network_interface_t *net, uint8_t *buffer, int length)
+{
+	int res;
+	static buffer_header_t *mb = (buffer_header_t *)0;
+
+	while (0 == mb)
+	{
+		mb = EthernetGetTransmitBuffer_Nucleo144(&Ethernet0, OS_SYS_TIMEOUT_FOREVER);
+	}
+
+	mb->data = mb->buffer;
+	res = ethernet_process_packet(&Ethernet0, buffer, length, mb->data, mb->full_length);
+
+//	if (0 >= res)
+//	{
+//		ethernet_release_tx_buffer(mb, OS_SYS_TIMEOUT_FOREVER);
+//	}
+//	else
+	if (0 < res)
+	{
+		mb->data_length = (uint32_t)res;
+		res = EthTransmitTXBuffer_Nucleo144(&Ethernet0, mb, OS_SYS_TIMEOUT_FOREVER);
+		mb = 0;
+		if (0 > res)
+		{
+#if defined(NETWORK_VERBOSE_ERROR)
+			if (0 != (network_verbose & NETWORK_VERBOSE_ERROR))
+			{
+				PRINTF("%s(): Failed to transmit response = %d\r\n", __FUNCTION__, res);
+			}
+#endif
+		}
+	}
+}
+
 // #define CONFIG_ETHERNET_DO_COPY_RECEIVE_BUFFER 1
 
 int Ethernet_ReceivePacket(uint8_t *data)
@@ -427,15 +462,24 @@ int Ethernet_ReceivePacket(uint8_t *data)
 #if defined(CONFIG_ETHERNET_DO_COPY_RECEIVE_BUFFER)
 	MEMCPY(data, buffer, length);
 #else
+#if 0
 		ethernet_process_incoming(&Ethernet0, buffer, length, EthUserXmitBuffer, sizeof(EthUserXmitBuffer));
+#else
+		Ethernet_process_incoming_Nucleo144(&Ethernet0, buffer, length);
+#endif
 #endif
 	}
 
 	if (1 < heth.RxFrameInfos.SegCount)
 	{
+		// We have received some packet that resides in multiple buffers.
+		// We can't actually handle it, but we can at least clean up the buffers.
 		PRINTF("WARNING: Ethernet receiver SegmentCount=%d\r\n", heth.RxFrameInfos.SegCount);
 	}
+
     // This was in all the examples shipped with MxCube.
+	//
+	// We actually need to do this, to give all buffers back to the receiver even if there were multiple segments.
 	//
 	// Release descriptors to DMA.
 	// Point to first descriptor.
